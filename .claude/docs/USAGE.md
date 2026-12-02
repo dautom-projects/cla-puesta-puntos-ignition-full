@@ -239,13 +239,7 @@ Vistas: 235 Form_* (detalle por vista en `MIGRATION_STATUS.md`).
 
 Precarga campos `Objects/*` con las respuestas del último registro del mismo `registerTypeID` guardado en el ciclo abierto de la estación (misma WorkstationNodeID y PapoID, último RegisterCode, el que usa `register.save`). El primer registro de ese tipo en el ciclo abre vacío. Escribe `params.value` (lo que se ve) y `params.answer` (lo que recolecta `register.save`, aunque la sección no se abra y el objeto no se monte); el checkbox se marca si la respuesta es su `trueValue`. Con `comment=True` también pone en Observaciones el comentario de ese registro sin el prefijo de turno y hora, y rehace `custom.insights`. Va en el `onStartup` después de `initForm`. No listar campos que leen tags del PLC (`ui` v1.5.0).
 
-**Llamado desde:** 1 vista(s).
-
-| Componente | Ubicación | Veces |
-|---|---|---|
-| nivel view (raíz del view.json) | `events.system.onStartup` | 1 |
-
-- `Page/Embedded/F&A/Form_TE11-0601_30min`
+**Llamado desde:** ninguna vista. `Form_TE11-0601_30min` la usó hasta el 2026-12-02, cuando se quitó la precarga a pedido del usuario; la función queda disponible en `ui` v1.5.0.
 
 ### `ui.confirmSave()`
 
