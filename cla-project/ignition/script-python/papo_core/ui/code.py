@@ -8,7 +8,7 @@ Version: 1.6.0
 
 Changelog:
 	2026-12-02 | William M. | v1.6.0 - Added carryOver (fields that start with another item of the last register
-		of the same type saved at the station; GR10-0501 Inicio inventories)
+		of the same type saved at the station; GR10-0501 Fin: Equipos inventories and Toma de datos)
 	2026-12-02 | William M. | v1.5.0 - Added prefillLast (fields that start with the last register of the
 		same type saved in the open cycle of the station; TE11-0601 30 min)
 	2026-11-27 | William M. | v1.4.0 - Added signalIndicatorHtml (header indicator of the connection between the
@@ -220,12 +220,12 @@ def prefillLast(root, itemIDs, comment=False):
 		logger.error("prefillLast: {}".format(str(e)))
 
 
-def carryOver(root, itemMap):
+def carryOver(root, itemMap, registerTypeIDs=None):
 	"""
 	Start fields of the form with answers of other items of the last registers of the same type saved at the station.
 
-	Reads the last registers of the form's RegisterTypeID for the same WorkstationNodeID and PapoID, in any cycle
-	(so the register of a new shift starts from the previous shift), and for each source item takes the answer of
+	Reads the last registers of the form's RegisterTypeID (or of registerTypeIDs) for the same WorkstationNodeID and
+	PapoID, in any cycle (so the register of a new shift starts from the previous shift), and for each source item takes the answer of
 	the newest register where it was filled (a register saved with that item empty is skipped). Writes it into
 	the Objects/* field of its target item: params.value (what the field shows) and params.answer (what
 	register.save collects, also when the section is never opened). The field stays editable. A source never
@@ -234,13 +234,16 @@ def carryOver(root, itemMap):
 	Version: 1.0.0
 
 	Changelog:
-		2026-12-02 | William M. | v1.0.0 - Initial version (GR10-0501 Inicio: the Inv. Inicial of the tanks starts
-			with the Inv. Final of the last Inicio of the station where it was filled)
+		2026-12-02 | William M. | v1.0.0 - Initial version (GR10-0501 Fin: the Inv. Inicial of the tanks and the I of
+			Toma de datos start with the Inv. Final / F of the last Fin of the station where it was filled; optional
+			registerTypeIDs to also read the Inicio registers saved before those sections moved to Fin)
 
 	Args:
 		root (View): The form view (self of the view onStartup), after initForm
 		itemMap (dict[int, int]): Target papoItemID (field to fill) -> source papoItemID (answer read from the
 			last registers)
+		registerTypeIDs (list[int], optional): RegisterTypeIDs read together, newest first (default: the form's
+			view.custom.registerTypeID)
 
 	Returns:
 		None
@@ -249,14 +252,15 @@ def carryOver(root, itemMap):
 	logger = system.util.getLogger(ref)
 
 	try:
+		types = [int(t) for t in (registerTypeIDs or [root.custom.registerTypeID])]
 		query = """
 			SELECT TOP {} DataAnswer
 			FROM registerhistory
-			WHERE WorkstationNodeID = ? AND PapoID = ? AND RegisterTypeID = ?
+			WHERE WorkstationNodeID = ? AND PapoID = ? AND RegisterTypeID IN ({})
 			ORDER BY RegisterCode DESC, ID DESC
-		""".format(CARRY_SCAN)
+		""".format(CARRY_SCAN, ", ".join(["?"] * len(types)))
 		params = root.params
-		args = [params.workstationnodeID, params.papoID, root.custom.registerTypeID]
+		args = [params.workstationnodeID, params.papoID] + types
 		ds = system.db.runPrepQuery(query, args, root.custom.dbConnection)
 
 		sources = dict((int(target), int(source)) for target, source in itemMap.items())

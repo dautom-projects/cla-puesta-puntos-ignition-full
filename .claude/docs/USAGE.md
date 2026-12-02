@@ -241,9 +241,9 @@ Precarga campos `Objects/*` con las respuestas del último registro del mismo `r
 
 **Llamado desde:** ninguna vista. `Form_TE11-0601_30min` la usó hasta el 2026-12-02, cuando se quitó la precarga a pedido del usuario; la función queda disponible en `ui` v1.5.0.
 
-### `ui.carryOver(root, itemMap)`
+### `ui.carryOver(root, itemMap, registerTypeIDs=None)`
 
-Precarga campos `Objects/*` con la respuesta de **otra** pregunta de los últimos registros del mismo `registerTypeID` guardados en la estación (misma WorkstationNodeID y PapoID, en cualquier ciclo: el registro de un turno nuevo arranca con el del turno anterior). Para cada pregunta de origen toma el registro más reciente en que se llenó; los registros guardados con esa pregunta vacía se saltan (revisa hasta `CARRY_SCAN` = 50 registros). `itemMap` es `{papoItemID destino: papoItemID origen}`. Escribe `params.value` y `params.answer` como `prefillLast`; el campo sigue editable. Si la pregunta de origen nunca se llenó, el campo queda como está. Va en el `onStartup` después de `initForm` (`ui` v1.6.0).
+Precarga campos `Objects/*` con la respuesta de **otra** pregunta de los últimos registros del mismo `registerTypeID` (o de los tipos de `registerTypeIDs`, leídos juntos) guardados en la estación (misma WorkstationNodeID y PapoID, en cualquier ciclo: el registro de un turno nuevo arranca con el del turno anterior). Para cada pregunta de origen toma el registro más reciente en que se llenó; los registros guardados con esa pregunta vacía se saltan (revisa hasta `CARRY_SCAN` = 50 registros). `itemMap` es `{papoItemID destino: papoItemID origen}`. Escribe `params.value` y `params.answer` como `prefillLast`; el campo sigue editable. Si la pregunta de origen nunca se llenó, el campo queda como está. Va en el `onStartup` después de `initForm` (`ui` v1.6.0).
 
 **Llamado desde:** 1 vista(s).
 
@@ -251,7 +251,7 @@ Precarga campos `Objects/*` con la respuesta de **otra** pregunta de los último
 |---|---|---|
 | nivel view (raíz del view.json) | `events.system.onStartup` | 1 |
 
-- `Page/Embedded/F&A/Form_GR10-0501_start` (`{6022: 6025, 6026: 6029, 6053: 6054, 6057: 6058, 6061: 6062, 6065: 6066, 6069: 6070}`: Inv. Inicial de Tanque de soda 32% y de H2SO4 con el Inv. Final, y la I de los 5 equipos de Toma de datos con la F, del último Inicio que la tiene llena)
+- `Page/Embedded/F&A/Form_GR10-0501_end` (`{6022: 6025, 6026: 6029, 6053: 6054, 6057: 6058, 6061: 6062, 6065: 6066, 6069: 6070}, [8, 7]`: Inv. Inicial de Tanque de soda 32% y de H2SO4 con el Inv. Final, y la I de los 5 equipos de Toma de datos con la F, del último Fin que la tiene llena; lee también los Inicio (7) para los registros guardados antes de que Equipos y Toma de datos pasaran al Fin)
 
 ### `ui.confirmSave()`
 
