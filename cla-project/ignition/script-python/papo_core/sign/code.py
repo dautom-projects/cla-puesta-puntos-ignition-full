@@ -5,9 +5,11 @@ Supervisor signature logic for PAPO forms.
 Handles direct signing, authentication popup flow, and
 IP validation by role.
 
-Version: 1.4.1
+Version: 1.5.0
 
 Changelog:
+	2026-12-02 | William M. | v1.5.0 - Added autoReviewOpenForms (Gateway Timer every 5 min): marks as reviewed the
+		forms with no supervisor signature 3 h after their Inicio, replacing the "NA" signature of Page/Gestion
 	2026-10-29 | William M. | v1.4.1 - signSupervisor saves every role of the signer as a list (str() of the session's
 		Java array saved "<ArrayWrapper>: [...]" as text)
 	2026-10-29 | William M. | v1.4.0 - _insertSignature saves the gateway time (system.date.now) instead of the
@@ -35,6 +37,11 @@ IP_EXEMPT_ROLES = {"INTEGRADOR", "Administrator"}
 
 # Nodes excluded from shift-end auto-close (forms that intentionally span shifts), with their lines and cells
 AUTO_CLOSE_EXCLUDED_ROOTS = (29, 4)  # Granja de acidos (line), Metalurgia (area)
+
+# Automatic review: minutes after the cycle's last Inicio without a supervisor signature, rows read and signer
+AUTO_REVIEW_MINUTES = 180
+AUTO_REVIEW_WINDOW_HOURS = 48
+AUTO_REVIEW_USER = "Sin revision del supervisor"
 
 
 # ==================== INTERNAL HELPERS ====================
@@ -646,4 +653,119 @@ def autoCloseOpenForms(dbConnection):
 
 	except Exception as e:
 		system.util.getLogger("papo_core.sign").error("Error in auto-close job: " + str(e))
+		return 0
+
+
+def _localTime(date):
+	"""Return HH:MM of a date in plant local time (America/Bogota)."""
+	from java.util import Calendar, TimeZone
+	cal = Calendar.getInstance(TimeZone.getTimeZone("America/Bogota"))
+	cal.setTime(date)
+	return "{:02d}:{:02d}".format(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+
+
+def autoReviewOpenForms(dbConnection, minutes=AUTO_REVIEW_MINUTES):
+	"""
+	Mark as reviewed the forms that no supervisor signed in time.
+
+	Runs from a Gateway Timer Script every 5 minutes. It replaces the automatic "NA" signature of
+	Page/Gestion, which ran only while a Gestion session was open (late, when someone opened it) and once
+	per open session (duplicates). A cycle is due when the last row of its form at the station is
+	"En proceso", the last Inicio (type 7) of the cycle is more than `minutes` old and no supervisor
+	"Revisado" came after that Inicio; a supervisor signature before the term stops it. A new Inicio in the
+	same cycle (Granja de acidos spans shifts) starts a new term. Inserts one type 10 "Revisado" with the
+	gateway time, user AUTO_REVIEW_USER and role SYSTEM (Gestion Gerencia does not count it as a supervisor
+	signature), only if the cycle has no review after that Inicio yet. Reads only the rows of the last
+	AUTO_REVIEW_WINDOW_HOURS hours (an ID range found from the newest row), so the cost does not grow with
+	the table.
+
+	Version: 1.0.0
+
+	Changelog:
+		2026-12-02 | William M. | v1.0.0 - Initial version
+
+	Args:
+		dbConnection (str): Database connection name.
+		minutes (int): Minutes after the Inicio before the automatic review. Default AUTO_REVIEW_MINUTES (180).
+
+	Returns:
+		int: Number of forms reviewed automatically.
+	"""
+	try:
+		now = system.date.now()
+		since = system.date.addHours(now, -AUTO_REVIEW_WINDOW_HOURS)
+		deadline = system.date.addMinutes(now, -int(minutes))
+
+		# Last row older than the window: walks the clustered index (ID) back from the newest row
+		boundary = system.db.runPrepQuery(
+			"SELECT TOP 1 ID FROM registerhistory WHERE [Timestamp] < ? ORDER BY ID DESC", [since], dbConnection
+		)
+		fromId = boundary.getValueAt(0, 0) if boundary.getRowCount() > 0 else 0
+
+		# One pass over the window: last row of each form at each station, last Inicio and last review of its cycle
+		dueQuery = """
+			SELECT PapoID, WorkstationNodeID, NodeID, WorkstationID, RegisterCode, StartTime
+			FROM (
+				SELECT PapoID, WorkstationNodeID, NodeID, WorkstationID, RegisterCode, Status,
+					ROW_NUMBER() OVER (
+						PARTITION BY PapoID, WorkstationNodeID
+						ORDER BY RegisterCode DESC, [Timestamp] DESC, ID DESC
+					) AS rn,
+					MAX(CASE WHEN RegisterTypeID = 7 THEN [Timestamp] END)
+						OVER (PARTITION BY PapoID, WorkstationNodeID, RegisterCode) AS StartTime,
+					MAX(CASE WHEN RegisterTypeID = 10 AND Status = ? THEN [Timestamp] END)
+						OVER (PARTITION BY PapoID, WorkstationNodeID, RegisterCode) AS LastReview
+				FROM registerhistory
+				WHERE ID > ?
+			) w
+			WHERE rn = 1 AND Status = ? AND StartTime < ?
+				AND (LastReview IS NULL OR LastReview < StartTime)
+		"""
+		dueResult = system.db.runPrepQuery(dueQuery, ["Revisado", fromId, "En proceso", deadline], dbConnection)
+
+		# Inserts the review only if the cycle still has none after its Inicio
+		insertSql = """
+			INSERT INTO registerhistory (
+				[Timestamp], DataAnswer, Status, PapoID, RegisterTypeID,
+				[User], WorkstationNodeID, NodeID, WorkstationID, RegisterCode
+			)
+			SELECT ?, ?, ?, ?, 10, ?, ?, ?, ?, ?
+			WHERE NOT EXISTS (
+				SELECT 1 FROM registerhistory
+				WHERE ID > ? AND PapoID = ? AND WorkstationNodeID = ? AND RegisterCode = ?
+					AND RegisterTypeID = 10 AND Status = ? AND [Timestamp] >= ?
+			)
+		"""
+
+		term = "{} h".format(int(minutes) // 60) if int(minutes) % 60 == 0 else "{} min".format(int(minutes))
+		reviewedCount = 0
+		for i in range(dueResult.getRowCount()):
+			papoID = dueResult.getValueAt(i, "PapoID")
+			workstationNodeID = dueResult.getValueAt(i, "WorkstationNodeID")
+			nodeID = dueResult.getValueAt(i, "NodeID")
+			workstationID = dueResult.getValueAt(i, "WorkstationID")
+			regCode = dueResult.getValueAt(i, "RegisterCode")
+			startTime = dueResult.getValueAt(i, "StartTime")
+
+			comment = "T: {}, Inicio: {} - Revision automatica: sin firma del supervisor {} despues del Inicio".format(
+				papo_core.ui.getShift(startTime), _localTime(startTime), term
+			)
+			payload = {
+				"user": AUTO_REVIEW_USER,
+				"role": "SYSTEM",
+				"name": "Sin revision",
+				"lastname": "del supervisor",
+				"comment": comment
+			}
+
+			reviewedCount += system.db.runPrepUpdate(insertSql, [
+				now, system.util.jsonEncode(payload), "Revisado", papoID,
+				AUTO_REVIEW_USER, workstationNodeID, nodeID, workstationID, regCode,
+				fromId, papoID, workstationNodeID, regCode, "Revisado", startTime
+			], dbConnection)
+
+		return reviewedCount
+
+	except Exception as e:
+		system.util.getLogger("papo_core.sign").error("Error in auto-review job: " + str(e))
 		return 0
