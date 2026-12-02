@@ -38,10 +38,12 @@ IP_EXEMPT_ROLES = {"INTEGRADOR", "Administrator"}
 # Nodes excluded from shift-end auto-close (forms that intentionally span shifts), with their lines and cells
 AUTO_CLOSE_EXCLUDED_ROOTS = (29, 4)  # Granja de acidos (line), Metalurgia (area)
 
-# Automatic review: minutes after the cycle's last Inicio without a supervisor signature, rows read and signer
+# Automatic review: minutes after the cycle's last Inicio without a supervisor signature, rows read, user sources
+# of the supervisor in charge (the same people as the supervisor dropdown) and the user when the Inicio names none
 AUTO_REVIEW_MINUTES = 180
 AUTO_REVIEW_WINDOW_HOURS = 48
-AUTO_REVIEW_USER = "Sin revision del supervisor"
+AUTO_REVIEW_USER_SOURCES = ("ClariosAD", "papo_db_users")
+AUTO_REVIEW_NO_SUPERVISOR = "Sin supervisor"
 
 
 # ==================== INTERNAL HELPERS ====================
@@ -664,7 +666,71 @@ def _localTime(date):
 	return "{:02d}:{:02d}".format(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
 
 
-def autoReviewOpenForms(dbConnection, minutes=AUTO_REVIEW_MINUTES):
+def _normalizeName(name):
+	"""Lowercase full name with single spaces, to compare the dropdown text with the user source."""
+	return u" ".join(unicode(name or u"").split()).lower()
+
+
+def _supervisorIds(userSources):
+	"""Full name -> username of every Supervisor_PAPO user, with the full name built as supervisorOpt builds
+	the dropdown text. The first user source that has the name wins; a source that cannot be read is skipped."""
+	logger = system.util.getLogger("papo_core.sign")
+	ids = {}
+	for userSource in userSources:
+		try:
+			users = system.user.getUsers(userSource)
+		except Exception as e:
+			logger.warn("Auto-review could not read user source '{}': {}".format(userSource, str(e)))
+			continue
+		for user in users or []:
+			if "Supervisor_PAPO" not in list(user.getRoles()):
+				continue
+			username = user.get("Username")
+			fullName = " ".join([n for n in (user.get("FirstName"), user.get("LastName")) if n]) or username
+			key = _normalizeName(fullName)
+			if key and key not in ids:
+				ids[key] = username
+	return ids
+
+
+def _cycleSupervisor(papoID, workstationNodeID, regCode, fromId, dbConnection):
+	"""Supervisor chosen in the cycle's Inicio (papoitem "Supervisor" of the start form, as Gestion Gerencia
+	reads it): the answer of the newest Inicio that has one, or None."""
+	sql = """
+		SELECT rh.DataAnswer, pi.ID AS ItemID
+		FROM registerhistory rh
+		JOIN papo p ON p.ID = rh.PapoID
+		JOIN papoitem pi
+			ON pi.PapoID = COALESCE(p.MasterPapoID, p.ID)
+			AND pi.RegisterTypeID = 7
+			AND LOWER(RTRIM(LTRIM(REPLACE(pi.Description, '.', '')))) = 'supervisor'
+		WHERE rh.ID > ? AND rh.PapoID = ? AND rh.WorkstationNodeID = ? AND rh.RegisterCode = ?
+			AND rh.RegisterTypeID = 7
+		ORDER BY rh.ID DESC
+	"""
+	ds = system.db.runPrepQuery(sql, [fromId, papoID, workstationNodeID, regCode], dbConnection)
+	for i in range(ds.getRowCount()):
+		raw = ds.getValueAt(i, "DataAnswer")
+		itemID = ds.getValueAt(i, "ItemID")
+		try:
+			parsed = system.util.jsonDecode(raw) if raw else None
+		except:
+			continue
+		items = parsed.get("items", []) if isinstance(parsed, dict) else (parsed or [])
+		for item in items:
+			if not isinstance(item, dict) or item.get("papoItemID") is None:
+				continue
+			try:
+				sameItem = int(item.get("papoItemID")) == int(itemID)
+			except:
+				continue
+			answer = item.get("answer")
+			if sameItem and isinstance(answer, basestring) and answer.strip():
+				return answer.strip()
+	return None
+
+
+def autoReviewOpenForms(dbConnection, minutes=AUTO_REVIEW_MINUTES, userSources=AUTO_REVIEW_USER_SOURCES):
 	"""
 	Mark as reviewed the forms that no supervisor signed in time.
 
@@ -674,10 +740,13 @@ def autoReviewOpenForms(dbConnection, minutes=AUTO_REVIEW_MINUTES):
 	"En proceso", the last Inicio (type 7) of the cycle is more than `minutes` old and no supervisor
 	"Revisado" came after that Inicio; a supervisor signature before the term stops it. A new Inicio in the
 	same cycle (Granja de acidos spans shifts) starts a new term. Inserts one type 10 "Revisado" with the
-	gateway time, user AUTO_REVIEW_USER and role SYSTEM (Gestion Gerencia does not count it as a supervisor
-	signature), only if the cycle has no review after that Inicio yet. Reads only the rows of the last
-	AUTO_REVIEW_WINDOW_HOURS hours (an ID range found from the newest row), so the cost does not grow with
-	the table.
+	gateway time and role SYSTEM, only if the cycle has no review after that Inicio yet. Like the automatic
+	closure (which carries the operator), it carries the supervisor in charge: the Global ID of the supervisor
+	chosen in the cycle's Inicio, looked up by full name in the user sources (the name itself when no user
+	matches, AUTO_REVIEW_NO_SUPERVISOR when the Inicio names none). It is not a signature of that supervisor:
+	the reports, Gestion Gerencia and the supervisor signature leave role SYSTEM out. Reads only the rows of the
+	last AUTO_REVIEW_WINDOW_HOURS hours (an ID range found from the newest row), so the cost does not grow
+	with the table; the user sources are read only when a due cycle names a supervisor.
 
 	Version: 1.0.0
 
@@ -687,6 +756,8 @@ def autoReviewOpenForms(dbConnection, minutes=AUTO_REVIEW_MINUTES):
 	Args:
 		dbConnection (str): Database connection name.
 		minutes (int): Minutes after the Inicio before the automatic review. Default AUTO_REVIEW_MINUTES (180).
+		userSources (tuple): User sources searched for the supervisor's Global ID, in order. Default
+			AUTO_REVIEW_USER_SOURCES.
 
 	Returns:
 		int: Number of forms reviewed automatically.
@@ -738,6 +809,7 @@ def autoReviewOpenForms(dbConnection, minutes=AUTO_REVIEW_MINUTES):
 		"""
 
 		term = "{} h".format(int(minutes) // 60) if int(minutes) % 60 == 0 else "{} min".format(int(minutes))
+		supervisorIds = None
 		reviewedCount = 0
 		for i in range(dueResult.getRowCount()):
 			papoID = dueResult.getValueAt(i, "PapoID")
@@ -747,20 +819,30 @@ def autoReviewOpenForms(dbConnection, minutes=AUTO_REVIEW_MINUTES):
 			regCode = dueResult.getValueAt(i, "RegisterCode")
 			startTime = dueResult.getValueAt(i, "StartTime")
 
+			# Supervisor in charge: Global ID of the supervisor chosen in the Inicio ([User] is varchar(100))
+			supervisorName = _cycleSupervisor(papoID, workstationNodeID, regCode, fromId, dbConnection)
+			if supervisorName:
+				if supervisorIds is None:
+					supervisorIds = _supervisorIds(userSources)
+				reviewUser = (supervisorIds.get(_normalizeName(supervisorName)) or supervisorName)[:100]
+			else:
+				reviewUser = AUTO_REVIEW_NO_SUPERVISOR
+
 			comment = "T: {}, Inicio: {} - Revision automatica: sin firma del supervisor {} despues del Inicio".format(
 				papo_core.ui.getShift(startTime), _localTime(startTime), term
 			)
 			payload = {
-				"user": AUTO_REVIEW_USER,
+				"user": reviewUser,
 				"role": "SYSTEM",
-				"name": "Sin revision",
-				"lastname": "del supervisor",
+				"name": "Revision",
+				"lastname": "Automatica",
+				"supervisor": supervisorName or "",
 				"comment": comment
 			}
 
 			reviewedCount += system.db.runPrepUpdate(insertSql, [
 				now, system.util.jsonEncode(payload), "Revisado", papoID,
-				AUTO_REVIEW_USER, workstationNodeID, nodeID, workstationID, regCode,
+				reviewUser, workstationNodeID, nodeID, workstationID, regCode,
 				fromId, papoID, workstationNodeID, regCode, "Revisado", startTime
 			], dbConnection)
 
