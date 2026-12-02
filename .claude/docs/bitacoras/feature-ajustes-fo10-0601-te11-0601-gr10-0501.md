@@ -98,7 +98,9 @@ Ninguno. `Page/Gestion` pierde la propiedad `custom.signature`, pero eso es dent
   - `com.inductiveautomation.perspective/views/Page/Gestion/view.json`
   - `com.inductiveautomation.perspective/views/Page/Gestion Gerencia/view.json`
   - Timer de gateway, a mano (paso 4 del orden de despliegue).
-- **Por verificar en producción:** que encuentre el Global ID en ClariosAD. En local no hay ClariosAD; se probó con papo_db_users. Si no lo encuentra, guarda el nombre del supervisor, sin error.
+- **Verificado en producción (2026-12-02):**
+  - En la Script Console, la búsqueda leyó 57 nombres de supervisor de ClariosAD con su Global ID.
+  - El Timer revisó el FO10-0601 de Mesas de formación (Inicio 14:30, vencido a las 17:30) a las 17:51:52. Quedó el registro 25974 con `jbandeg` (Guillermo Andres Banderas Ayala) y firma del sistema.
 
 ## Contenido del zip
 
