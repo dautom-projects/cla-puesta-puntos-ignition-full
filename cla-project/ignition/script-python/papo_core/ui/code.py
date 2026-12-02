@@ -4,9 +4,11 @@ papo_core.ui
 Visual behavior logic for PAPO forms.
 Handles accordion toggle, form initialization, and title labels.
 
-Version: 1.4.0
+Version: 1.5.0
 
 Changelog:
+	2026-12-02 | William M. | v1.5.0 - Added prefillLast (fields that start with the last register of the
+		same type saved in the open cycle of the station; TE11-0601 30 min)
 	2026-11-27 | William M. | v1.4.0 - Added signalIndicatorHtml (header indicator of the connection between the
 		device and the gateway)
 	2026-10-28 | William M. | v1.3.0 - initForm rebuilds custom.insights with the opening time (a record
@@ -138,6 +140,117 @@ def preInsight(root, value):
 
 	timeStr = "{:02d}:{:02d}".format(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
 	return " | T: {}, H: {} - ".format(shift, timeStr) + value
+
+
+def prefillLast(root, itemIDs, comment=False):
+	"""
+	Start fields of the form with the answers of the last register of the same type saved in the open cycle.
+
+	Reads the last register of the form's RegisterTypeID for the same WorkstationNodeID and PapoID in the open
+	cycle (last RegisterCode, the one register.save uses) and writes its answers into the Objects/* fields whose
+	custom.item.papoItemID is in itemIDs: params.value (what the field shows) and params.answer (what
+	register.save collects, also when the section is never opened and the object is not mounted). Fields
+	without an answer in that register keep their default; the first register of its type in the cycle starts
+	empty.
+
+	Version: 1.0.0
+
+	Changelog:
+		2026-12-02 | William M. | v1.0.0 - Initial version (TE11-0601 30 min: the operator keeps the values of
+			the last 30 min register of the open cycle; the Template loads a new form instance on every open)
+
+	Args:
+		root (View): The form view (self of the view onStartup), after initForm
+		itemIDs (list[int]): papoItemIDs to prefill; fields read from PLC tags must not be listed
+		comment (bool): Also prefill Observaciones (root TextField) with the comment of that register,
+			without its shift and time prefix
+
+	Returns:
+		None
+	"""
+	ref = str(getattr(root.custom, "referencePapo", "") or "papo_core.ui")
+	logger = system.util.getLogger(ref)
+
+	try:
+		query = """
+			SELECT TOP 1 DataAnswer
+			FROM registerhistory
+			WHERE WorkstationNodeID = ? AND PapoID = ? AND RegisterTypeID = ?
+				AND RegisterCode = (
+					SELECT TOP 1 RegisterCode FROM registerhistory
+					WHERE WorkstationNodeID = ? AND PapoID = ?
+					ORDER BY RegisterCode DESC, ID DESC
+				)
+			ORDER BY ID DESC
+		"""
+		params = root.params
+		args = [params.workstationnodeID, params.papoID, root.custom.registerTypeID,
+			params.workstationnodeID, params.papoID]
+		ds = system.db.runPrepQuery(query, args, root.custom.dbConnection)
+		if ds.getRowCount() == 0:
+			return
+
+		data = system.util.jsonDecode(ds.getValueAt(0, "DataAnswer") or "{}") or {}
+		answers = {}
+		insights = None
+		for item in data.get("items", []):
+			if item.get("papoItemID") is not None:
+				answers.setdefault(int(item["papoItemID"]), item.get("answer"))
+			elif isinstance(item.get("insights"), basestring):
+				insights = item["insights"]
+
+		wanted = set(int(itemID) for itemID in itemIDs)
+		formRoot = root.getChild("root")
+		for field in _itemFields(formRoot):
+			itemID = field.custom.item.papoItemID
+			if itemID is not None and int(itemID) in wanted and answers.get(int(itemID)) is not None:
+				_setFieldAnswer(field, answers[int(itemID)])
+
+		if comment and insights:
+			text = _commentOf(insights)
+			textField = formRoot.getChild("TextField")
+			if text and textField is not None:
+				textField.props.text = text
+				root.custom.insights = preInsight(root, text)
+
+	except Exception as e:
+		logger.error("prefillLast: {}".format(str(e)))
+
+
+def _itemFields(component):
+	"""Objects/* fields with custom.item under component (Flex Repeater instances are skipped)."""
+	fields = []
+	try:
+		path = getattr(component.props, "path", None)
+		if hasattr(component.custom, "item") and isinstance(path, basestring) and path.startswith("Objects/"):
+			fields.append(component)
+	except Exception:
+		pass
+	try:
+		for child in component.getChildren():
+			fields.extend(_itemFields(child))
+	except Exception:
+		pass
+	return fields
+
+
+def _setFieldAnswer(field, answer):
+	"""Write a saved answer into an Objects/* field: the checkbox state from trueValue, the text otherwise."""
+	params = field.props.params
+	trueValue = getattr(params, "trueValue", None)
+	if field.props.path == "Objects/Checkbox" and trueValue is not None:
+		params.value = unicode(answer).strip().lower() == unicode(trueValue).strip().lower()
+	else:
+		emptyAnswer = getattr(params, "emptyAnswer", None)
+		params.value = u"" if emptyAnswer is not None and answer == emptyAnswer else answer
+	params.answer = answer
+
+
+def _commentOf(insights):
+	"""Comment typed by the operator: the saved insights without the " | T: n, H: HH:MM - " prefix of preInsight."""
+	import re
+	match = re.match(r"^\s*\|\s*T:[^,]*,\s*H:\s*[0-9:]*\s*-\s?(.*)$", insights, re.DOTALL)
+	return (match.group(1) if match else insights).strip()
 
 
 def confirmSave():

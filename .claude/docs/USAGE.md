@@ -235,6 +235,18 @@ Antepone turno y hora de `initialPapoDateTime` al comentario: " | T: {shift}, H:
 
 Vistas: 235 Form_* (detalle por vista en `MIGRATION_STATUS.md`).
 
+### `ui.prefillLast(root, itemIDs, comment=False)`
+
+Precarga campos `Objects/*` con las respuestas del último registro del mismo `registerTypeID` guardado en el ciclo abierto de la estación (misma WorkstationNodeID y PapoID, último RegisterCode, el que usa `register.save`). El primer registro de ese tipo en el ciclo abre vacío. Escribe `params.value` (lo que se ve) y `params.answer` (lo que recolecta `register.save`, aunque la sección no se abra y el objeto no se monte); el checkbox se marca si la respuesta es su `trueValue`. Con `comment=True` también pone en Observaciones el comentario de ese registro sin el prefijo de turno y hora, y rehace `custom.insights`. Va en el `onStartup` después de `initForm`. No listar campos que leen tags del PLC (`ui` v1.5.0).
+
+**Llamado desde:** 1 vista(s).
+
+| Componente | Ubicación | Veces |
+|---|---|---|
+| nivel view (raíz del view.json) | `events.system.onStartup` | 1 |
+
+- `Page/Embedded/F&A/Form_TE11-0601_30min`
+
 ### `ui.confirmSave()`
 
 Muestra el diálogo estándar de confirmación de guardado; al confirmar envía el mensaje saveDataRoot.
