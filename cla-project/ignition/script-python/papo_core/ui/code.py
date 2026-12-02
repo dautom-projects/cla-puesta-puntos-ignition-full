@@ -4,9 +4,11 @@ papo_core.ui
 Visual behavior logic for PAPO forms.
 Handles accordion toggle, form initialization, and title labels.
 
-Version: 1.5.0
+Version: 1.6.0
 
 Changelog:
+	2026-12-02 | William M. | v1.6.0 - Added carryOver (fields that start with another item of the last register
+		of the same type saved at the station; GR10-0501 Inicio inventories)
 	2026-12-02 | William M. | v1.5.0 - Added prefillLast (fields that start with the last register of the
 		same type saved in the open cycle of the station; TE11-0601 30 min)
 	2026-11-27 | William M. | v1.4.0 - Added signalIndicatorHtml (header indicator of the connection between the
@@ -22,6 +24,7 @@ Changelog:
 
 STYLE_ACTIVE = "button-questions"
 STYLE_INACTIVE = "button-questions-2"
+CARRY_SCAN = 50  # registers carryOver reads back looking for a filled source answer
 
 
 def toggleSection(root, sectionIndex):
@@ -215,6 +218,70 @@ def prefillLast(root, itemIDs, comment=False):
 
 	except Exception as e:
 		logger.error("prefillLast: {}".format(str(e)))
+
+
+def carryOver(root, itemMap):
+	"""
+	Start fields of the form with answers of other items of the last registers of the same type saved at the station.
+
+	Reads the last registers of the form's RegisterTypeID for the same WorkstationNodeID and PapoID, in any cycle
+	(so the register of a new shift starts from the previous shift), and for each source item takes the answer of
+	the newest register where it was filled (a register saved with that item empty is skipped). Writes it into
+	the Objects/* field of its target item: params.value (what the field shows) and params.answer (what
+	register.save collects, also when the section is never opened). The field stays editable. A source never
+	filled in the last CARRY_SCAN registers leaves the field with its default.
+
+	Version: 1.0.0
+
+	Changelog:
+		2026-12-02 | William M. | v1.0.0 - Initial version (GR10-0501 Inicio: the Inv. Inicial of the tanks starts
+			with the Inv. Final of the last Inicio of the station where it was filled)
+
+	Args:
+		root (View): The form view (self of the view onStartup), after initForm
+		itemMap (dict[int, int]): Target papoItemID (field to fill) -> source papoItemID (answer read from the
+			last registers)
+
+	Returns:
+		None
+	"""
+	ref = str(getattr(root.custom, "referencePapo", "") or "papo_core.ui")
+	logger = system.util.getLogger(ref)
+
+	try:
+		query = """
+			SELECT TOP {} DataAnswer
+			FROM registerhistory
+			WHERE WorkstationNodeID = ? AND PapoID = ? AND RegisterTypeID = ?
+			ORDER BY RegisterCode DESC, ID DESC
+		""".format(CARRY_SCAN)
+		params = root.params
+		args = [params.workstationnodeID, params.papoID, root.custom.registerTypeID]
+		ds = system.db.runPrepQuery(query, args, root.custom.dbConnection)
+
+		sources = dict((int(target), int(source)) for target, source in itemMap.items())
+		pending = set(sources.values())
+		answers = {}
+		for row in range(ds.getRowCount()):
+			if not pending:
+				break
+			data = system.util.jsonDecode(ds.getValueAt(row, "DataAnswer") or "{}") or {}
+			for item in data.get("items", []):
+				itemID = item.get("papoItemID")
+				answer = item.get("answer")
+				if itemID is not None and int(itemID) in pending and answer is not None and unicode(answer).strip() != u"":
+					answers[int(itemID)] = answer
+					pending.discard(int(itemID))
+
+		for field in _itemFields(root.getChild("root")):
+			itemID = field.custom.item.papoItemID
+			if itemID is None or int(itemID) not in sources:
+				continue
+			if sources[int(itemID)] in answers:
+				_setFieldAnswer(field, answers[sources[int(itemID)]])
+
+	except Exception as e:
+		logger.error("carryOver: {}".format(str(e)))
 
 
 def _itemFields(component):
