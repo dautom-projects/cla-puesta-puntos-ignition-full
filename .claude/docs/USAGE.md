@@ -101,6 +101,7 @@ La única llamada del script de un reporte: la lista de secciones dice qué tipo
 - `headerFromFirst` (sección): si el ciclo no tiene registros de la sección, su primera casilla igual recibe `user`, `date`, `shift` y `hora_registro` del primer formulario del ciclo (encabezado de un reporte cuyo Inicio no se llenó); las preguntas quedan vacías. Lo usa EA11-1603
 - `history`: clave de la lista del historial filtrada por estación; la tabla de la plantilla usa `list-key`, `grouping key` y los títulos de fila con esa clave (la consulta `RegisterHistory` del reporte no tiene estación)
 - Cierre automático (firma de `autoCloseOpenForms`, `role: "SYSTEM"`): `data["autoClose"]` trae el aviso de la última página ("Cierre automático el dd/MM/yyyy a las HH:mm, sin firma del operario. Inició: <usuario del primer formulario>"; texto vacío en los demás ciclos), el historial dice "Cierre automático" en Estado y ningún modo de firmas la toma como firma del operario. Todas las plantillas tienen `@autoClose@` en la última página (sobre la tabla del historial; en Pacífico, al final de la página)
+- Revisión automática (firma de `autoReviewOpenForms`, `role: "SYSTEM"` con Status "Revisado"; desde v2.11.0 el cierre automático es solo `role: "SYSTEM"` con Status "Finalizado"): el historial dice "Revisión automática" en Estado y en Global ID el supervisor encargado (ver `sign.autoReviewOpenForms`); ningún modo de firmas la toma como firma del supervisor (la casilla queda en blanco) y no genera el aviso `autoClose`
 
 **Llamado desde:** los 65 reportes con script desde el 2026-10-28 (todos salvo `Default` y la copia de `Deleted/`; detalle en `.claude/docs/qa/reportes-build-informe.md`). Antes: reportes `Clarios/Andina/F&A/AC10-0202`, `AC10-0301`, `AC10-1101`, `CA02-2102` (piloto del 2026-10-27), `AC10-0801`, `TE11-2601`, `FO10-0100`, `FO10-0601` y `FO10-1701` (segunda familia), `OREC/EJ11-0102`, `EC11-0101`, `RJ11-0101`, `EJ11-0101`, `EJ07-0101`, `PO07-0101` y `Metalurgia/SO02-1006` (familia OREC; comparado en sombra con `.claude/skills/papo-qa/scripts/report_shadow.py`); su tabla "Historial de registros" (última página) lee `RegisterHistoryStation`, así que también se filtra por estación.
 
@@ -195,6 +196,14 @@ Cierra automáticamente los ciclos que siguen abiertos ("En proceso" o "Revisado
 
 > Llamada desde el **Scheduled Script de gateway** del proyecto (`ignition/event-scripts/data.bin`, binario; el grafo no lo analiza), cron `10 6,14,22 * * *` (06:10, 14:10, 22:10): `papo_core.sign.autoCloseOpenForms("papo_db")`. Observación: la conexión está hardcodeada en ese script.
 
+### `sign.autoReviewOpenForms(dbConnection, minutes=180, userSources=("ClariosAD", "papo_db_users"))`
+
+Revisión automática: marca "Revisado" los ciclos "En proceso" sin firma del supervisor `minutes` después de su último Inicio (tipo 7), una sola vez por ciclo. Firma tipo 10 con la hora del gateway y, como el cierre automático lleva al operario, lleva al supervisor encargado: `[User]` = Global ID del supervisor elegido en el campo "Supervisor" del Inicio del ciclo (el último Inicio que lo tenga), buscado por nombre completo entre los usuarios Supervisor_PAPO de `userSources` como arma el desplegable `supervisorOpt` (si ningún usuario coincide queda el nombre tal cual; si el Inicio no tiene supervisor, "Sin supervisor"). DataAnswer `{"user": <Global ID>, "role": "SYSTEM", "name": "Revision", "lastname": "Automatica", "supervisor": <nombre del Inicio>, "comment": "T: <turno>, Inicio: HH:MM - Revision automatica: sin firma del supervisor 3 h despues del Inicio"}`. No es firma de ese supervisor: reportes, Gestión Gerencia y la firma del supervisor dejan fuera `role: "SYSTEM"`. Los user sources se leen solo cuando un ciclo vencido tiene supervisor; uno que no se puede leer se salta con un warn (en local no hay ClariosAD). Lee solo las filas de las últimas 48 h (límite por ID, ~6 ms) y el INSERT lleva `NOT EXISTS`, así que dos corridas seguidas no duplican. Aplica a todas las áreas (como la firma NA de Gestión que reemplaza). Devuelve cuántos ciclos marcó.
+
+**Llamado desde:** ninguna vista.
+
+> Llamada desde el **Timer Script de gateway** del proyecto (Gateway Events → Timer, cada 300000 ms, fixed delay): `papo_core.sign.autoReviewOpenForms("papo_db")`. Reemplaza el binding `custom.signature` de `Page/Gestion` (firma NA, quitado el 2026-12-02), que solo corría con una sesión de Gestión abierta, firmaba tarde y duplicaba con dos sesiones. Gestión Gerencia y los reportes no la cuentan como firma del supervisor.
+
 ## papo_core.ui
 
 impact.json: 238 vista(s) lo usan.
@@ -239,13 +248,19 @@ Vistas: 235 Form_* (detalle por vista en `MIGRATION_STATUS.md`).
 
 Precarga campos `Objects/*` con las respuestas del último registro del mismo `registerTypeID` guardado en el ciclo abierto de la estación (misma WorkstationNodeID y PapoID, último RegisterCode, el que usa `register.save`). El primer registro de ese tipo en el ciclo abre vacío. Escribe `params.value` (lo que se ve) y `params.answer` (lo que recolecta `register.save`, aunque la sección no se abra y el objeto no se monte); el checkbox se marca si la respuesta es su `trueValue`. Con `comment=True` también pone en Observaciones el comentario de ese registro sin el prefijo de turno y hora, y rehace `custom.insights`. Va en el `onStartup` después de `initForm`. No listar campos que leen tags del PLC (`ui` v1.5.0).
 
+**Llamado desde:** ninguna vista. `Form_TE11-0601_30min` la usó hasta el 2026-12-02, cuando se quitó la precarga a pedido del usuario; la función queda disponible en `ui` v1.5.0.
+
+### `ui.carryOver(root, itemMap, registerTypeIDs=None)`
+
+Precarga campos `Objects/*` con la respuesta de **otra** pregunta de los últimos registros del mismo `registerTypeID` (o de los tipos de `registerTypeIDs`, leídos juntos) guardados en la estación (misma WorkstationNodeID y PapoID, en cualquier ciclo: el registro de un turno nuevo arranca con el del turno anterior). Para cada pregunta de origen toma el registro más reciente en que se llenó; los registros guardados con esa pregunta vacía se saltan (revisa hasta `CARRY_SCAN` = 50 registros). `itemMap` es `{papoItemID destino: papoItemID origen}`. Escribe `params.value` y `params.answer` como `prefillLast`; el campo sigue editable. Si la pregunta de origen nunca se llenó, el campo queda como está. Va en el `onStartup` después de `initForm` (`ui` v1.6.0).
+
 **Llamado desde:** 1 vista(s).
 
 | Componente | Ubicación | Veces |
 |---|---|---|
 | nivel view (raíz del view.json) | `events.system.onStartup` | 1 |
 
-- `Page/Embedded/F&A/Form_TE11-0601_30min`
+- `Page/Embedded/F&A/Form_GR10-0501_end` (`{6022: 6025, 6026: 6029, 6053: 6054, 6057: 6058, 6061: 6062, 6065: 6066, 6069: 6070}, [8, 7]`: Inv. Inicial de Tanque de soda 32% y de H2SO4 con el Inv. Final, y la I de los 5 equipos de Toma de datos con la F, del último Fin que la tiene llena; lee también los Inicio (7) para los registros guardados antes de que Equipos y Toma de datos pasaran al Fin)
 
 ### `ui.confirmSave()`
 

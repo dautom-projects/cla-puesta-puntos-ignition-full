@@ -76,8 +76,8 @@ papo_core.sign.signOperator(self)
 
 Módulos (`papo_core/<modulo>/code.py`, funciones públicas):
 - `register` — recopile, save
-- `ui` — toggleSection, initForm, preInsight, prefillLast (precarga con el último registro del mismo tipo del ciclo abierto), confirmSave, getSecurityImage, getShift, signalIndicatorHtml (indicador de señal del encabezado)
-- `sign` — supervisorOpt, signOperator, requestSupervisorAuth, signSupervisor, signSupervisorFromSelection, authenticateAndSign, autoCloseOpenForms
+- `ui` — toggleSection, initForm, preInsight, prefillLast (precarga con el último registro del mismo tipo del ciclo abierto), carryOver (lleva respuestas del último registro del mismo tipo de la estación a otras preguntas), confirmSave, getSecurityImage, getShift, signalIndicatorHtml (indicador de señal del encabezado)
+- `sign` — supervisorOpt, signOperator, requestSupervisorAuth, signSupervisor, signSupervisorFromSelection, authenticateAndSign, autoCloseOpenForms, autoReviewOpenForms (revisión automática a las 3 h, Timer de gateway cada 5 min)
 - `report` — build (la llamada de todos los reportes), monthGrid, extractShiftChecklist; extractReportData y extractReportDataAuto quedan sin uso
 - `overview` — getPapoListFiltered, getCardPath
 - `items` — getRangeColor

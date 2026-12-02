@@ -16,9 +16,12 @@ passes workstationNodeID (Gestion): two stations of the same node number
 their cycles apart, so a cycle is (PapoID, NodeID, WorkstationNodeID,
 RegisterCode). Without it the cycle is read by node, as before.
 
-Version: 2.10.0
+Version: 2.11.0
 
 Changelog:
+	2026-12-02 | William M. | v2.11.0 - Automatic review of papo_core.sign.autoReviewOpenForms (role SYSTEM,
+		Status "Revisado"): it is not taken as the automatic closure (only role SYSTEM with Status "Finalizado"),
+		the history reads "Revisión automática" in Estado and the signatures leave the supervisor blank
 	2026-11-13 | William M. | v2.10.0 - build() section option headerFromFirst: a cycle without the start
 		form still gets the user, date and shift of its first form in the header (EA11-1603)
 	2026-10-29 | William M. | v2.9.0 - Cycle closed by autoCloseOpenForms (signature with role SYSTEM):
@@ -84,6 +87,8 @@ SUPERVISOR_ROLES = {"Supervisor_PAPO", "Administrator", "INTEGRADOR"}
 # Automatic closure (papo_core.sign.autoCloseOpenForms): Estado in the history and the notice of the last page
 AUTO_CLOSE_STATUS = u"Cierre automático"
 AUTO_CLOSE_NOTICE = u"Cierre automático el {0} a las {1}, sin firma del operario. Inició: {2}"
+# Automatic review (papo_core.sign.autoReviewOpenForms): Estado in the history
+AUTO_REVIEW_STATUS = u"Revisión automática"
 
 # Cumple/No Cumple -> symbol/text per normalize mode
 NORMALIZE_MODES = {
@@ -111,14 +116,24 @@ def _cycleFilter(papoID, nodeID, registerCode, station=None, alias=""):
 	return sql, [papoID, nodeID, registerCode, station, station]
 
 
-def _isAutoClose(raw):
-	"""True when a signature DataAnswer is the closure of autoCloseOpenForms (role SYSTEM)."""
+def _isSystemSignature(raw):
+	"""True when a signature DataAnswer was written by the gateway (role SYSTEM), not by a person."""
 	if not raw:
 		return False
 	try:
 		return system.util.jsonDecode(raw).get("role") == "SYSTEM"
 	except:
 		return False
+
+
+def _isAutoClose(raw, status):
+	"""True when a signature is the closure of autoCloseOpenForms (role SYSTEM, Status "Finalizado")."""
+	return status == "Finalizado" and _isSystemSignature(raw)
+
+
+def _isAutoReview(raw, status):
+	"""True when a signature is the review of autoReviewOpenForms (role SYSTEM, Status "Revisado")."""
+	return status == "Revisado" and _isSystemSignature(raw)
 
 
 def _normalizeDict(sourceDict, mode):
@@ -443,7 +458,7 @@ def _extractSignatures(data, papoID, nodeID, registerCode, db, prefixAdmin, pref
 		except:
 			continue
 
-		# The automatic closure is not an operator signature
+		# The automatic closure and the automatic review are not signatures of the operator or the supervisor
 		if obj.get("role") == "SYSTEM":
 			continue
 		status = ds.getValueAt(k, "Status")
@@ -863,7 +878,7 @@ def _headerFromFirst(data, section, papoID, nodeID, registerCode, db, station=No
 
 def _historyList(papoID, nodeID, registerCode, db, station=None):
 	"""Records of the cycle for the history table (same columns as the report query RegisterHistory); the
-	automatic closure reads AUTO_CLOSE_STATUS in Estado."""
+	automatic closure reads AUTO_CLOSE_STATUS in Estado and the automatic review AUTO_REVIEW_STATUS."""
 	cycleSql, params = _cycleFilter(papoID, nodeID, registerCode, station, "rh.")
 	sql = '''
 		SELECT
@@ -883,8 +898,11 @@ def _historyList(papoID, nodeID, registerCode, db, station=None):
 	rows = []
 	for k in range(ds.getRowCount()):
 		row = [ds.getValueAt(k, h) for h in headers]
-		if _isAutoClose(ds.getValueAt(k, "Signature")):
+		signature, status = ds.getValueAt(k, "Signature"), ds.getValueAt(k, "Estado")
+		if _isAutoClose(signature, status):
 			row[2] = AUTO_CLOSE_STATUS
+		elif _isAutoReview(signature, status):
+			row[2] = AUTO_REVIEW_STATUS
 		rows.append(row)
 	return system.dataset.toDataSet(headers, rows)
 
@@ -897,7 +915,7 @@ def _autoCloseNotice(papoID, nodeID, registerCode, db, station=None):
 
 	cycleSql, params = _cycleFilter(papoID, nodeID, registerCode, station)
 	ds = system.db.runPrepQuery('''
-		SELECT Timestamp, [User], RegisterTypeID, DataAnswer
+		SELECT Timestamp, [User], RegisterTypeID, DataAnswer, Status
 		FROM registerhistory
 		WHERE {0}
 		ORDER BY ID ASC
@@ -908,7 +926,7 @@ def _autoCloseNotice(papoID, nodeID, registerCode, db, station=None):
 	for k in range(ds.getRowCount()):
 		typeID = ds.getValueAt(k, "RegisterTypeID")
 		if typeID == 10:
-			if closedAt is None and _isAutoClose(ds.getValueAt(k, "DataAnswer")):
+			if closedAt is None and _isAutoClose(ds.getValueAt(k, "DataAnswer"), ds.getValueAt(k, "Status")):
 				closedAt, closer = ds.getValueAt(k, "Timestamp"), ds.getValueAt(k, "User")
 		# Signatures (10) and the idle record that opens the cycle (12) are not forms
 		elif typeID != 12 and starter is None:
