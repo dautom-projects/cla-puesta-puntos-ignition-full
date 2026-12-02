@@ -251,7 +251,7 @@ Precarga campos `Objects/*` con la respuesta de **otra** pregunta de los último
 |---|---|---|
 | nivel view (raíz del view.json) | `events.system.onStartup` | 1 |
 
-- `Page/Embedded/F&A/Form_GR10-0501_start` (`{6022: 6025, 6026: 6029}`: Inv. Inicial de Tanque de soda 32% y de H2SO4 con el Inv. Final del último Inicio que lo tiene lleno)
+- `Page/Embedded/F&A/Form_GR10-0501_start` (`{6022: 6025, 6026: 6029, 6053: 6054, 6057: 6058, 6061: 6062, 6065: 6066, 6069: 6070}`: Inv. Inicial de Tanque de soda 32% y de H2SO4 con el Inv. Final, y la I de los 5 equipos de Toma de datos con la F, del último Inicio que la tiene llena)
 
 ### `ui.confirmSave()`
 
