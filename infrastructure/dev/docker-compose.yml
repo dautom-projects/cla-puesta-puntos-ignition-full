@@ -1,0 +1,24 @@
+# Local PAPO gateway. Mirrors the container that runs today from Portainer (stack "cla").
+# Do not run both at the same time: same name, ports and data folder.
+name: papo-dev
+
+services:
+  PAPOS:
+    image: inductiveautomation/ignition:8.1.19
+    container_name: PAPOS
+    ports:
+      - "8002:8088" # http
+      - "8003:8043" # https
+      - "8004:8060" # gateway network
+    environment:
+      ACCEPT_IGNITION_EULA: "Y"
+      EDITION: full
+      TZ: America/Bogota
+      GATEWAY_ADMIN_USERNAME: ${GATEWAY_ADMIN_USERNAME:?set it in .env}
+      GATEWAY_ADMIN_PASSWORD: ${GATEWAY_ADMIN_PASSWORD:?set it in .env}
+    volumes:
+      # The repo is <PAPO_DATA_DIR>/projects
+      - ${PAPO_DATA_DIR:?set it in .env}:/usr/local/bin/ignition/data
+      # Calibri replacement for the PDF reports
+      - ${PAPO_FONTS_DIR:?set it in .env}:/usr/share/fonts/truetype/calibri:ro
+    restart: "no"
