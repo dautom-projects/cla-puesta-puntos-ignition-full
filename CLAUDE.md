@@ -132,6 +132,17 @@ RegisterCode identifica un ciclo. Al leer el último RegisterCode SIEMPRE ordena
 por `RegisterCode DESC` (NO por Timestamp — causa duplicados cuando firma e idle
 comparten el mismo timestamp exacto). Bug ya corregido en papo_core.sign.
 
+## Contexto y proceso (`docs/`)
+
+Antes de cualquier trabajo: `docs/claude_project_instructions.md` (cómo se trabaja y qué leer) y `docs/agent_handoff.md` (en qué va). Un dato vive en un solo lugar: `docs/` guarda contexto y proceso, `.claude/docs/` el detalle técnico.
+
+- Alcance: `docs/papo_requirements.md`, `docs/functional_spec.md`, `docs/user_stories/`, `docs/wireframes/`, `docs/form_catalog.md`
+- Diseño: `docs/architecture.md`, `docs/db_schema.md`, `docs/contract-sync.md` (qué cambia junto con qué)
+- Proceso: `docs/development_philosophy.md`, `docs/development_workflow.md`, `docs/devops_pipeline.md`, `docs/project_management.md`
+- Registros: `docs/backlog.md`, `docs/bug_log.md`, `docs/decision-log.md`, `docs/completed_development.md`, `CHANGELOG.md`
+- Roles en sesiones separadas: `/pm`, `/dev <spec>`, `/qa <spec>`. Son las del estándar de Dautom con las referencias de PAPOS: **no cambiar su procedimiento**; lo propio del proyecto va en `docs/claude_project_instructions.md`. Correcciones puntuales: `/bug`
+- Entorno local: `infrastructure/README.md`
+
 ## Documentos de contexto
 
 - `cla-project/ignition/script-python/papo_core/` — código fuente del package papo_core (referencia de los módulos)

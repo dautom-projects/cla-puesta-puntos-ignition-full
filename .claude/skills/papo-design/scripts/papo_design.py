@@ -37,7 +37,7 @@ import re
 import shutil
 import sys
 
-REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", ".."))
 VIEWS_DIR = os.path.join(REPO_ROOT, "cla-project", "com.inductiveautomation.perspective", "views")
 STYLES_DIR = os.path.join(REPO_ROOT, "cla-project", "com.inductiveautomation.perspective", "style-classes")
 RULES = json.load(open(os.path.join(os.path.dirname(__file__), "rules.json"), encoding="utf-8"))

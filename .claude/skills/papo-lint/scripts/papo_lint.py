@@ -34,7 +34,7 @@ import os
 import re
 import sys
 
-REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", ".."))
 
 # Answer rules of the object converter (optional: the linter still runs without it)
 try:
